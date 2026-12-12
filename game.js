@@ -68,8 +68,8 @@
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = "sine";
-      osc.frequency.setValueAtTime(520, t);
-      osc.frequency.exponentialRampToValueAtTime(190, t + 0.09);
+      osc.frequency.setValueAtTime(540, t);
+      osc.frequency.exponentialRampToValueAtTime(195, t + 0.09);
       gain.gain.setValueAtTime(0.18, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
       osc.connect(gain).connect(this.ctx.destination);
@@ -123,7 +123,6 @@
     playSplat() {
       if (this.muted || !this.ctx) return;
       const t = this.ctx.currentTime;
-      // Soft squishy splat using filtered noise + low drop
       const bufSize = Math.floor(this.ctx.sampleRate * 0.14);
       const buf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
       const data = buf.getChannelData(0);
@@ -171,7 +170,6 @@
       host.hidden = false;
       slot.hidden = false;
     } catch (_) {
-      // Spec: "If it won’t load, leave the mascot out."
       slot.hidden = true;
     }
   }
@@ -189,6 +187,7 @@
   const qLead = document.getElementById("qLead");
   const qTopicTag = document.getElementById("qTopicTag");
   const qPrompt = document.getElementById("qPrompt");
+  const qCard = document.getElementById("qCard");
   const qActionsBinary = document.getElementById("qActionsBinary");
   const qActionsPick = document.getElementById("qActionsPick");
   const qPickLabel = document.getElementById("qPickLabel");
@@ -209,6 +208,7 @@
   const cardPreviewCanvas = document.getElementById("cardPreviewCanvas");
   const brandNameInput = document.getElementById("brandNameInput");
   const btnShareCard = document.getElementById("btnShareCard");
+  const btnDownloadCard = document.getElementById("btnDownloadCard");
   const shareStatus = document.getElementById("shareStatus");
   const fixesList = document.getElementById("fixesList");
   const btnWaitlist = document.getElementById("btnWaitlist");
@@ -243,7 +243,7 @@
     usedTopics: new Set(),
     unsorted: [],
     sorted: [],
-    lastAnswer: null, // 'unsorted' | 'sorted'
+    lastAnswer: null,
     currentQuestion: null,
     pickOptions: []
   };
@@ -277,8 +277,16 @@
     }
   }
 
+  function retriggerCardAnim() {
+    if (!qCard) return;
+    qCard.style.animation = "none";
+    void qCard.offsetWidth;
+    qCard.style.animation = "";
+  }
+
   function loadNextQuestion() {
     renderDots();
+    retriggerCardAnim();
 
     if (qState.step >= 5) {
       startGameLoop();
@@ -287,9 +295,7 @@
 
     const unused = getUnusedTopics();
 
-    // Check 3:2 Lock conditions!
     if (qState.sorted.length >= 2 && qState.unsorted.length < 3) {
-      // Remaining questions become "which hurts more?" using Set B of two unused topics
       const shuffled = [...unused].sort(() => Math.random() - 0.5).slice(0, 2);
       qState.pickOptions = shuffled.map((topic) => ({
         topic,
@@ -307,7 +313,6 @@
     }
 
     if (qState.unsorted.length >= 3 && qState.sorted.length < 2) {
-      // Remaining questions become "which have you nailed?" using Nailed lines of two unused topics
       const shuffled = [...unused].sort(() => Math.random() - 0.5).slice(0, 2);
       qState.pickOptions = shuffled.map((topic) => ({
         topic,
@@ -324,7 +329,6 @@
       return;
     }
 
-    // Standard binary question
     qActionsBinary.hidden = false;
     qActionsPick.hidden = true;
 
@@ -393,25 +397,35 @@
     img.src = url;
   })();
 
+  const GUN_PIVOT_X = CONFIG.GAME.playerX + 10; // 60
+  const GUN_PIVOT_Y = CONFIG.GAME.playerY - 10; // 570
+
   const gState = {
     rafId: null,
     lastTime: 0,
-    phase: "idle", // 'round1' | 'coin' | 'round2' | 'done'
+    phase: "idle", // 'round1' | 'coin' | 'round2' | 'done' | 'stopped'
     phaseTime: 0,
     aimAngleDeg: 48,
+    targetAimDeg: 48,
     isDragging: false,
+    keys: { up: false, down: false },
     shotCooldownLeft: 0,
+    recoil: 0,
+    muzzleFlash: 0,
+    shake: 0,
     hasCoin: false,
     hasJamGun: false,
     shots: [],
     blueBalls: [],
     crumplers: [],
     particles: [],
+    splats: [],
     floatingTexts: [],
-    shelfCards: [], // cards unfolding onto shelf
+    shelfCards: [],
     slayedOrder: [],
-    clutterCleared: 0, // 0..3
-    coinAnim: null
+    clutterCleared: 0,
+    coinAnim: null,
+    aimLockTarget: null
   };
 
   function setupCanvasDPR() {
@@ -422,7 +436,6 @@
   }
 
   function computePathPos(progress, startYFrac, waveAmp, waveFreq) {
-    // Moves from top-right (x=392) to bottom-left (x=-36) over 12s
     const x = 392 + (-36 - 392) * progress;
     const startY = 85 + startYFrac * 185;
     const endY = 395 + startYFrac * 130;
@@ -433,8 +446,7 @@
 
   function spawnRound1Balls() {
     gState.blueBalls = [];
-    const sorted = qState.sorted; // 2 topics
-    // 6 balls total: 3 per sorted topic, first one of each group labelled with its topic
+    const sorted = qState.sorted;
     for (let i = 0; i < 6; i++) {
       const topicIdx = i < 3 ? 0 : 1;
       const isLead = i === 0 || i === 3;
@@ -467,7 +479,6 @@
         active: false,
         alive: true,
         puff: 0,
-        splatProgress: 0, // > 0 when hit by jam gun
         startYFrac: 0.15 + i * 0.34,
         waveAmp: 18 + i * 5,
         waveFreq: 2.2 + i * 0.5,
@@ -484,16 +495,22 @@
     gState.phase = "round1";
     gState.phaseTime = 0;
     gState.aimAngleDeg = 48;
+    gState.targetAimDeg = 48;
     gState.shotCooldownLeft = 0;
+    gState.recoil = 0;
+    gState.muzzleFlash = 0;
+    gState.shake = 0;
     gState.hasCoin = false;
     gState.hasJamGun = false;
     gState.shots = [];
     gState.particles = [];
+    gState.splats = [];
     gState.floatingTexts = [];
     gState.shelfCards = [];
     gState.slayedOrder = [];
     gState.clutterCleared = 0;
     gState.coinAnim = null;
+    gState.aimLockTarget = null;
 
     hudRound.textContent = CONFIG.COPY.round1Title;
     hudRound.classList.remove("is-glow");
@@ -515,23 +532,34 @@
     return { x, y };
   }
 
-  function updateAimFromPoint(px, py) {
-    const dx = px - CONFIG.GAME.playerX;
-    const dy = CONFIG.GAME.playerY - py;
-    if (dx <= 4 && dy <= 4) return;
-    let deg = (Math.atan2(Math.max(dy, 1), Math.max(dx, 1)) * 180) / Math.PI;
+  function updateAimFromPoint(px, py, instant = false) {
+    const dx = px - GUN_PIVOT_X;
+    const dy = GUN_PIVOT_Y - py;
+    let deg;
+    if (dx <= 0 && dy <= 0) {
+      deg = 45;
+    } else if (dx <= 0) {
+      deg = CONFIG.GAME.maxAngleDeg;
+    } else if (dy <= 0) {
+      deg = CONFIG.GAME.minAngleDeg;
+    } else {
+      deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+    }
     deg = Math.max(CONFIG.GAME.minAngleDeg, Math.min(CONFIG.GAME.maxAngleDeg, deg));
-    gState.aimAngleDeg = deg;
+    gState.targetAimDeg = deg;
+    if (instant) {
+      gState.aimAngleDeg = deg;
+    }
   }
 
   function fireShot() {
     sound.unlock();
-    if (gState.phase === "done" || gState.shotCooldownLeft > 0) return;
+    if (gState.phase === "done" || gState.phase === "stopped" || gState.shotCooldownLeft > 0) return;
 
     const rad = (gState.aimAngleDeg * Math.PI) / 180;
     const muzzleDist = 30;
-    const sx = CONFIG.GAME.playerX + 12 + Math.cos(rad) * muzzleDist;
-    const sy = CONFIG.GAME.playerY - 12 - Math.sin(rad) * muzzleDist;
+    const sx = GUN_PIVOT_X + Math.cos(rad) * muzzleDist;
+    const sy = GUN_PIVOT_Y - Math.sin(rad) * muzzleDist;
 
     gState.shots.push({
       x: sx,
@@ -542,27 +570,61 @@
       bounced: false
     });
     gState.shotCooldownLeft = CONFIG.GAME.shotCooldown;
+    gState.recoil = 1;
+    gState.muzzleFlash = 1;
     sound.playShoot(gState.hasJamGun);
   }
 
+  function buyJamGun() {
+    sound.unlock();
+    if (!gState.hasCoin || gState.hasJamGun) return;
+    gState.hasCoin = false;
+    gState.hasJamGun = true;
+    hudCoinBadge.hidden = true;
+    btnShop.hidden = true;
+    gState.shake = 0.35;
+    sound.playCoin();
+    spawnBurst(GUN_PIVOT_X + 12, GUN_PIVOT_Y - 8, CONFIG.COLORS.jamRed, 16);
+    gState.floatingTexts.push({
+      x: GUN_PIVOT_X + 64,
+      y: GUN_PIVOT_Y - 48,
+      text: "jam gun!",
+      color: CONFIG.COLORS.jamRed,
+      life: 1.1
+    });
+  }
+
+  // Unified mouse + touch aiming & firing
   gameCanvas.addEventListener("pointerdown", (e) => {
     sound.unlock();
-    gState.isDragging = true;
     const pt = getCanvasCoords(e.clientX, e.clientY);
-    updateAimFromPoint(pt.x, pt.y);
-    gameCanvas.setPointerCapture(e.pointerId);
+    updateAimFromPoint(pt.x, pt.y, true);
+
+    if (e.pointerType === "mouse") {
+      // Desktop mouse: click aims & shoots immediately
+      fireShot();
+    } else {
+      // Touch/pen: drag to aim, release to fire
+      gState.isDragging = true;
+      gameCanvas.setPointerCapture(e.pointerId);
+    }
   });
 
   gameCanvas.addEventListener("pointermove", (e) => {
-    if (!gState.isDragging) return;
     const pt = getCanvasCoords(e.clientX, e.clientY);
-    updateAimFromPoint(pt.x, pt.y);
+    if (e.pointerType === "mouse") {
+      // Hover-aim on desktop!
+      updateAimFromPoint(pt.x, pt.y, false);
+    } else if (gState.isDragging) {
+      updateAimFromPoint(pt.x, pt.y, true);
+    }
   });
 
-  gameCanvas.addEventListener("pointerup", () => {
-    if (!gState.isDragging) return;
-    gState.isDragging = false;
-    fireShot();
+  gameCanvas.addEventListener("pointerup", (e) => {
+    if (e.pointerType !== "mouse" && gState.isDragging) {
+      gState.isDragging = false;
+      fireShot();
+    }
   });
 
   gameCanvas.addEventListener("pointercancel", () => {
@@ -576,21 +638,30 @@
 
   btnShop.addEventListener("click", (e) => {
     e.stopPropagation();
-    sound.unlock();
-    if (!gState.hasCoin || gState.hasJamGun) return;
-    gState.hasCoin = false;
-    gState.hasJamGun = true;
-    hudCoinBadge.hidden = true;
-    btnShop.hidden = true;
-    sound.playCoin();
-    spawnBurst(CONFIG.GAME.playerX + 18, CONFIG.GAME.playerY - 18, CONFIG.COLORS.jamRed, 14);
-    gState.floatingTexts.push({
-      x: CONFIG.GAME.playerX + 70,
-      y: CONFIG.GAME.playerY - 56,
-      text: "jam gun!",
-      color: CONFIG.COLORS.jamRed,
-      life: 1.1
-    });
+    buyJamGun();
+  });
+
+  // Desktop keyboard controls during gameplay
+  document.addEventListener("keydown", (e) => {
+    if (!screenGame.classList.contains("active")) return;
+    if (e.key === "ArrowUp" || e.key === "ArrowLeft" || e.key === "w" || e.key === "W") {
+      gState.keys.up = true;
+    } else if (e.key === "ArrowDown" || e.key === "ArrowRight" || e.key === "s" || e.key === "S") {
+      gState.keys.down = true;
+    } else if (e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      fireShot();
+    } else if ((e.key === "b" || e.key === "B") && !btnShop.hidden) {
+      buyJamGun();
+    }
+  });
+
+  document.addEventListener("keyup", (e) => {
+    if (e.key === "ArrowUp" || e.key === "ArrowLeft" || e.key === "w" || e.key === "W") {
+      gState.keys.up = false;
+    } else if (e.key === "ArrowDown" || e.key === "ArrowRight" || e.key === "s" || e.key === "S") {
+      gState.keys.down = false;
+    }
   });
 
   function spawnBurst(x, y, color, count = 12) {
@@ -614,12 +685,9 @@
     gState.phase = "coin";
     gState.phaseTime = 0;
     gState.hasCoin = true;
+    gState.shake = 0.3;
     sound.playCoin();
-    gState.coinAnim = {
-      x: 180,
-      y: 250,
-      spin: 0
-    };
+    gState.coinAnim = { x: 180, y: 250, spin: 0 };
   }
 
   function enterRound2() {
@@ -633,13 +701,69 @@
     spawnRound2Crumplers();
   }
 
+  // Check if aim ray intersects any active target for crisp reticle lock feedback
+  function findAimLockTarget() {
+    const rad = (gState.aimAngleDeg * Math.PI) / 180;
+    const ox = GUN_PIVOT_X + Math.cos(rad) * 28;
+    const oy = GUN_PIVOT_Y - Math.sin(rad) * 28;
+    const dx = Math.cos(rad);
+    const dy = -Math.sin(rad);
+
+    const targets =
+      gState.phase === "round1"
+        ? gState.blueBalls.filter((b) => b.alive && b.active).map((b) => ({
+            x: b.x,
+            y: b.y,
+            r: CONFIG.GAME.blueRadius + CONFIG.GAME.hitForgiveness
+          }))
+        : gState.phase === "round2"
+        ? gState.crumplers.filter((m) => m.alive && m.active).map((m) => ({
+            x: m.x,
+            y: m.y,
+            r: CONFIG.GAME.crumplerWidth * 0.5 + CONFIG.GAME.hitForgiveness
+          }))
+        : [];
+
+    let best = null;
+    let bestT = Infinity;
+    for (const tgt of targets) {
+      const fx = tgt.x - ox;
+      const fy = tgt.y - oy;
+      const proj = fx * dx + fy * dy;
+      if (proj < 0) continue;
+      const perpSq = fx * fx + fy * fy - proj * proj;
+      if (perpSq <= tgt.r * tgt.r && proj < bestT) {
+        bestT = proj;
+        best = { x: tgt.x, y: tgt.y, dist: proj, r: tgt.r };
+      }
+    }
+    return best;
+  }
+
   function tick(now) {
     const dt = Math.min((now - gState.lastTime) / 1000, 0.05);
     gState.lastTime = now;
     gState.phaseTime += dt;
+
     if (gState.shotCooldownLeft > 0) gState.shotCooldownLeft -= dt;
+    if (gState.recoil > 0) gState.recoil = Math.max(0, gState.recoil - dt * 8);
+    if (gState.muzzleFlash > 0) gState.muzzleFlash = Math.max(0, gState.muzzleFlash - dt * 12);
+    if (gState.shake > 0) gState.shake = Math.max(0, gState.shake - dt * 2.5);
+
+    // Keyboard aim adjustments
+    if (gState.keys.up) {
+      gState.targetAimDeg = Math.min(CONFIG.GAME.maxAngleDeg, gState.targetAimDeg + 78 * dt);
+    }
+    if (gState.keys.down) {
+      gState.targetAimDeg = Math.max(CONFIG.GAME.minAngleDeg, gState.targetAimDeg - 78 * dt);
+    }
+
+    // Smooth responsive aim interpolation
+    const aimDiff = gState.targetAimDeg - gState.aimAngleDeg;
+    gState.aimAngleDeg += aimDiff * Math.min(1, dt * 28);
 
     updateGame(dt);
+    gState.aimLockTarget = findAimLockTarget();
     drawGame();
 
     if (gState.phase !== "stopped") {
@@ -648,7 +772,6 @@
   }
 
   function updateGame(dt) {
-    // Update shots
     for (let i = gState.shots.length - 1; i >= 0; i--) {
       const s = gState.shots[i];
       s.x += s.vx * dt;
@@ -659,7 +782,6 @@
       }
     }
 
-    // Update particles
     for (let i = gState.particles.length - 1; i >= 0; i--) {
       const p = gState.particles[i];
       p.x += p.vx * dt;
@@ -669,7 +791,11 @@
       if (p.life <= 0) gState.particles.splice(i, 1);
     }
 
-    // Update floating texts
+    for (let i = gState.splats.length - 1; i >= 0; i--) {
+      gState.splats[i].life -= dt;
+      if (gState.splats[i].life <= 0) gState.splats.splice(i, 1);
+    }
+
     for (let i = gState.floatingTexts.length - 1; i >= 0; i--) {
       const ft = gState.floatingTexts[i];
       ft.y -= 28 * dt;
@@ -677,14 +803,12 @@
       if (ft.life <= 0) gState.floatingTexts.splice(i, 1);
     }
 
-    // Update shelf cards flying onto shelf
     for (const card of gState.shelfCards) {
       if (card.t < 1) {
         card.t = Math.min(1, card.t + dt * 1.9);
       }
     }
 
-    // Round 1: Blue balls
     if (gState.phase === "round1") {
       let aliveCount = 0;
       for (const b of gState.blueBalls) {
@@ -695,7 +819,6 @@
         b.elapsed += dt;
         let prog = b.elapsed / CONFIG.GAME.pathDuration;
         if (prog >= 1) {
-          // Missed ball loops back to the top
           b.elapsed = 0;
           prog = 0;
         }
@@ -703,7 +826,6 @@
         b.x = pos.x;
         b.y = pos.y;
 
-        // Check collisions with shots
         const hitR = CONFIG.GAME.blueRadius + CONFIG.GAME.hitForgiveness;
         for (let si = gState.shots.length - 1; si >= 0; si--) {
           const s = gState.shots[si];
@@ -723,7 +845,6 @@
       }
     }
 
-    // Coin transition
     if (gState.phase === "coin" && gState.coinAnim) {
       gState.coinAnim.spin += dt * 5.2;
       if (gState.phaseTime >= 1.85) {
@@ -731,7 +852,6 @@
       }
     }
 
-    // Round 2: Crumplers
     if (gState.phase === "round2") {
       let aliveCount = 0;
       for (const m of gState.crumplers) {
@@ -758,7 +878,6 @@
           const dy = s.y - m.y;
           if (dx * dx + dy * dy <= hitR * hitR) {
             if (!s.isJam) {
-              // First gun bounces off with "boing" and monster puffs up
               s.bounced = true;
               s.vx = -s.vx * 0.45 + (Math.random() - 0.5) * 140;
               s.vy = -180;
@@ -766,17 +885,18 @@
               sound.playBoing();
               gState.floatingTexts.push({
                 x: m.x,
-                y: m.y - 42,
+                y: m.y - 44,
                 text: "boing!",
                 color: CONFIG.COLORS.blackcurrant,
                 life: 0.75
               });
             } else {
-              // Jam gun splats crumpler -> unfolds to shelf card & clears clutter
               m.alive = false;
               gState.shots.splice(si, 1);
+              gState.shake = 0.45;
               sound.playSplat();
-              spawnBurst(m.x, m.y, CONFIG.COLORS.jamRed, 20);
+              spawnBurst(m.x, m.y, CONFIG.COLORS.jamRed, 22);
+              gState.splats.push({ x: m.x, y: m.y, r: 34, life: 0.9, maxLife: 0.9 });
               const slotIdx = gState.slayedOrder.length;
               gState.slayedOrder.push(m.topic);
               gState.clutterCleared = Math.min(3, gState.slayedOrder.length);
@@ -816,23 +936,30 @@
     ctx.fillStyle = CONFIG.COLORS.cream;
     ctx.fillRect(0, 0, CONFIG.GAME.width, CONFIG.GAME.height);
 
-    // Subtle shelf in the background
+    // Subtle warm ground line at player's feet
     ctx.save();
-    ctx.globalAlpha = 0.25 + gState.clutterCleared * 0.15;
+    ctx.fillStyle = "rgba(30,20,18,0.06)";
+    ctx.fillRect(0, 608, CONFIG.GAME.width, 32);
+    ctx.restore();
+
+    // Background shelf with subtle brackets
+    ctx.save();
+    ctx.globalAlpha = 0.28 + gState.clutterCleared * 0.16;
     ctx.fillStyle = CONFIG.COLORS.sand;
     ctx.strokeStyle = CONFIG.COLORS.burntToast;
     ctx.lineWidth = 2;
+    ctx.fillRect(62, 156, 8, 10);
+    ctx.fillRect(290, 156, 8, 10);
     ctx.beginPath();
-    ctx.roundRect(42, 146, 276, 10, 5);
+    ctx.roundRect(42, 146, 276, 11, 5);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
 
-    // Messy clutter items (kept faint so targets stay easy to see)
-    // Item 1: faded chat bubble "send logo pls"
+    // Messy clutter items (faint so targets pop clearly)
     if (gState.clutterCleared < 1) {
       ctx.save();
-      ctx.globalAlpha = 0.22;
+      ctx.globalAlpha = 0.24;
       ctx.translate(44, 210);
       ctx.rotate(-0.08);
       ctx.fillStyle = "#FFFFFF";
@@ -848,17 +975,16 @@
       ctx.restore();
     }
 
-    // Item 2: file called final_v7_FINAL.pptx
     if (gState.clutterCleared < 2) {
       ctx.save();
-      ctx.globalAlpha = 0.2;
+      ctx.globalAlpha = 0.22;
       ctx.translate(184, 275);
       ctx.rotate(0.07);
       ctx.fillStyle = "#FFFFFF";
       ctx.strokeStyle = CONFIG.COLORS.burntToast;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(0, 0, 144, 48, 8);
+      ctx.roundRect(0, 0, 146, 48, 8);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = CONFIG.COLORS.jamRed;
@@ -869,10 +995,9 @@
       ctx.restore();
     }
 
-    // Item 3: sticky note saying "vibe??"
     if (gState.clutterCleared < 3) {
       ctx.save();
-      ctx.globalAlpha = 0.24;
+      ctx.globalAlpha = 0.26;
       ctx.translate(72, 345);
       ctx.rotate(-0.11);
       ctx.fillStyle = "#FFE08A";
@@ -883,6 +1008,20 @@
       ctx.fillStyle = CONFIG.COLORS.burntToast;
       ctx.font = "800 16px 'Hanken Grotesk', sans-serif";
       ctx.fillText("vibe??", 14, 41);
+      ctx.restore();
+    }
+
+    // Jam splats fading on background
+    for (const sp of gState.splats) {
+      ctx.save();
+      ctx.globalAlpha = 0.35 * (sp.life / sp.maxLife);
+      ctx.fillStyle = CONFIG.COLORS.jamRed;
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.arc(sp.x + Math.cos(a) * 14, sp.y + Math.sin(a) * 14, 12, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 
@@ -915,12 +1054,11 @@
       ctx.restore();
     }
 
-    // Clean ending line once all 3 monsters are beaten
     if (gState.clutterCleared >= 3) {
       ctx.save();
-      ctx.globalAlpha = 0.82;
+      ctx.globalAlpha = 0.88;
       ctx.fillStyle = CONFIG.COLORS.burntToast;
-      ctx.font = "800 28px 'Sofia Sans Extra Condensed', sans-serif";
+      ctx.font = "800 30px 'Sofia Sans Extra Condensed', sans-serif";
       ctx.textAlign = "center";
       ctx.fillText(CONFIG.COPY.cleanEndLine, 180, 225);
       ctx.restore();
@@ -931,23 +1069,51 @@
     const px = CONFIG.GAME.playerX;
     const py = CONFIG.GAME.playerY;
     const rad = (gState.aimAngleDeg * Math.PI) / 180;
+    const locked = Boolean(gState.aimLockTarget);
 
-    // Dotted aim line (160 px long, 5-85 deg above flat)
+    // Dotted aim line (160 px long, 5-85 deg above flat) + reticle tip
     ctx.save();
-    ctx.strokeStyle = gState.hasJamGun ? CONFIG.COLORS.jamRed : "rgba(30,20,18,0.45)";
-    ctx.lineWidth = 2.5;
+    const startX = GUN_PIVOT_X + Math.cos(rad) * 28;
+    const startY = GUN_PIVOT_Y - Math.sin(rad) * 28;
+    const endX = startX + Math.cos(rad) * CONFIG.GAME.aimLength;
+    const endY = startY - Math.sin(rad) * CONFIG.GAME.aimLength;
+
+    ctx.strokeStyle = locked
+      ? CONFIG.COLORS.jamRed
+      : gState.hasJamGun
+      ? "rgba(215, 25, 47, 0.65)"
+      : "rgba(30, 20, 18, 0.45)";
+    ctx.lineWidth = locked ? 3 : 2.5;
     ctx.setLineDash([5, 7]);
-    const startX = px + 14 + Math.cos(rad) * 26;
-    const startY = py - 12 - Math.sin(rad) * 26;
+    ctx.lineDashOffset = -(gState.phaseTime * 28) % 12;
     ctx.beginPath();
     ctx.moveTo(startX, startY);
-    ctx.lineTo(startX + Math.cos(rad) * CONFIG.GAME.aimLength, startY - Math.sin(rad) * CONFIG.GAME.aimLength);
+    ctx.lineTo(endX, endY);
     ctx.stroke();
+
+    // Tip reticle
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(endX, endY, locked ? 7 : 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = locked ? CONFIG.COLORS.jamRed : "rgba(30,20,18,0.28)";
+    ctx.fill();
+    if (locked) {
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
     ctx.restore();
 
     // Small original founder in dark hoodie at bottom left (x 50, y 580)
+    const bob = Math.sin(gState.phaseTime * 3.2) * 1.2;
     ctx.save();
-    ctx.translate(px, py);
+    ctx.translate(px, py + bob);
+
+    // Shadow
+    ctx.fillStyle = "rgba(30,20,18,0.16)";
+    ctx.beginPath();
+    ctx.ellipse(0, 30 - bob, 20, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
 
     // Hoodie torso
     ctx.fillStyle = "#2A2322";
@@ -958,8 +1124,17 @@
     ctx.fill();
     ctx.stroke();
 
+    // Hoodie pocket detail
+    ctx.strokeStyle = "rgba(255,244,226,0.22)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-11, 8, 20, 12, 4);
+    ctx.stroke();
+
     // Head + hood rim
     ctx.fillStyle = "#3A3130";
+    ctx.strokeStyle = CONFIG.COLORS.burntToast;
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.arc(-1, -24, 15, 0, Math.PI * 2);
     ctx.fill();
@@ -971,18 +1146,17 @@
     ctx.arc(2, -23, 10, 0, Math.PI * 2);
     ctx.fill();
 
-    // Eye looking up toward aim
+    // Eye tracking aim angle
     ctx.fillStyle = CONFIG.COLORS.burntToast;
     ctx.beginPath();
-    ctx.arc(6, -24, 2, 0, Math.PI * 2);
+    ctx.arc(4.5 + Math.cos(rad) * 2.2, -23 - Math.sin(rad) * 2.2, 2.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Gun rotated to aim angle
-    ctx.translate(10, -10);
+    // Gun rotated to aim angle with recoil kickback
+    ctx.translate(10 - Math.cos(rad) * gState.recoil * 4, -10 + Math.sin(rad) * gState.recoil * 4);
     ctx.rotate(-rad);
 
     if (!gState.hasJamGun) {
-      // First gun: small grey toy blaster
       ctx.fillStyle = "#7D8491";
       ctx.strokeStyle = CONFIG.COLORS.burntToast;
       ctx.lineWidth = 2;
@@ -994,7 +1168,6 @@
       ctx.fillRect(2, 3, 7, 10);
       ctx.strokeRect(2, 3, 7, 10);
     } else {
-      // Jam gun: chunky jam red blaster with jam jar as its tank
       ctx.fillStyle = CONFIG.COLORS.jamRed;
       ctx.strokeStyle = CONFIG.COLORS.burntToast;
       ctx.lineWidth = 2.2;
@@ -1003,7 +1176,7 @@
       ctx.fill();
       ctx.stroke();
 
-      // Jam jar tank on top
+      // Glass jam jar tank
       ctx.fillStyle = "#FFFFFF";
       ctx.beginPath();
       ctx.roundRect(4, -20, 14, 13, 3);
@@ -1011,10 +1184,18 @@
       ctx.stroke();
       ctx.fillStyle = CONFIG.COLORS.jamRed;
       ctx.fillRect(6, -15, 10, 7);
-      // Jar lid
       ctx.fillStyle = CONFIG.COLORS.marmalade;
       ctx.fillRect(3, -23, 16, 4);
       ctx.strokeRect(3, -23, 16, 4);
+    }
+
+    // Muzzle flash
+    if (gState.muzzleFlash > 0) {
+      ctx.fillStyle = gState.hasJamGun ? CONFIG.COLORS.jamRed : CONFIG.COLORS.marmalade;
+      ctx.globalAlpha = gState.muzzleFlash;
+      ctx.beginPath();
+      ctx.arc(32, -1, 7 * gState.muzzleFlash, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     ctx.restore();
@@ -1024,11 +1205,23 @@
     for (const b of gState.blueBalls) {
       if (!b.alive || !b.active) continue;
       const r = CONFIG.GAME.blueRadius;
+      const isLocked =
+        gState.aimLockTarget &&
+        Math.hypot(gState.aimLockTarget.x - b.x, gState.aimLockTarget.y - b.y) < 4;
 
       ctx.save();
       ctx.translate(b.x, b.y);
 
-      // Glossy blueberry circle
+      if (isLocked) {
+        ctx.strokeStyle = CONFIG.COLORS.jamRed;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
       const grad = ctx.createRadialGradient(-r * 0.3, -r * 0.35, 3, 0, 0, r);
       grad.addColorStop(0, "#75A8FF");
       grad.addColorStop(0.55, CONFIG.COLORS.blueberry);
@@ -1042,13 +1235,11 @@
       ctx.fill();
       ctx.stroke();
 
-      // White shine
-      ctx.fillStyle = "rgba(255,255,255,0.8)";
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
       ctx.beginPath();
       ctx.ellipse(-r * 0.34, -r * 0.34, 5.5, 3.2, -0.6, 0, Math.PI * 2);
       ctx.fill();
 
-      // Topic label on the lead ball
       if (b.label) {
         ctx.fillStyle = "#FFFFFF";
         ctx.strokeStyle = CONFIG.COLORS.burntToast;
@@ -1075,7 +1266,6 @@
     const scaleX = Math.max(0.22, Math.abs(Math.cos(spin)));
     const r = CONFIG.GAME.coinRadius;
 
-    // Sparkling text above coin
     ctx.save();
     ctx.fillStyle = CONFIG.COLORS.burntToast;
     ctx.font = "800 28px 'Sofia Sans Extra Condensed', sans-serif";
@@ -1083,7 +1273,6 @@
     ctx.fillText(CONFIG.COPY.coinText, x, y - r - 28);
     ctx.restore();
 
-    // Small sparkles
     for (let i = 0; i < 6; i++) {
       const a = spin * 0.7 + (i * Math.PI) / 3;
       const sx = x + Math.cos(a) * (r + 18);
@@ -1094,7 +1283,6 @@
       ctx.fill();
     }
 
-    // Spinning marmalade coin (44px radius, darker rim, cream J)
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(scaleX, 1);
@@ -1131,7 +1319,6 @@
       ctx.save();
       ctx.translate(m.x, m.y);
 
-      // Pulsing red warning ring
       ctx.save();
       ctx.scale(ringPulse * puffScale, ringPulse * puffScale);
       ctx.strokeStyle = CONFIG.COLORS.jamRed;
@@ -1142,7 +1329,6 @@
       ctx.stroke();
       ctx.restore();
 
-      // Wobbling Crumpler SVG sprite (80px wide) + canvas web font label
       ctx.save();
       ctx.rotate(wobble);
       ctx.scale(puffScale, puffScale);
@@ -1154,7 +1340,6 @@
         ctx.arc(0, 0, size * 0.4, 0, Math.PI * 2);
         ctx.fill();
       }
-      // Draw label on canvas in web font inside the SVG's cream label box (y≈170/200)
       ctx.fillStyle = CONFIG.COLORS.burntToast;
       ctx.font = "800 10px 'Hanken Grotesk', sans-serif";
       ctx.textAlign = "center";
@@ -1171,7 +1356,6 @@
       ctx.save();
       ctx.translate(s.x, s.y);
       if (s.isJam) {
-        // Red jam blob
         ctx.fillStyle = CONFIG.COLORS.jamRed;
         ctx.strokeStyle = CONFIG.COLORS.burntToast;
         ctx.lineWidth = 1.5;
@@ -1184,7 +1368,6 @@
         ctx.arc(-2, -2, 2, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        // Dark pellet
         ctx.fillStyle = CONFIG.COLORS.burntToast;
         ctx.beginPath();
         ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
@@ -1215,17 +1398,25 @@
   }
 
   function drawGame() {
+    ctx.save();
+    if (gState.shake > 0) {
+      const mag = gState.shake * 5;
+      ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+    }
     drawBackground();
     if (gState.phase === "round1") drawBlueBalls();
     if (gState.phase === "coin") drawCoinTransition();
     if (gState.phase === "round2") drawCrumplers();
     drawPlayerAndAim();
     drawShotsAndParticles();
+    ctx.restore();
   }
 
   // =========================================================
   // 8. SHARE CARD (1080x1920), FIXES & WAITLIST
   // =========================================================
+  let cachedCardBlob = null;
+
   function openShareScreen() {
     track("finished", {
       firstMonster: gState.slayedOrder[0],
@@ -1236,13 +1427,15 @@
     btnWaitlist.href = getWaitlistUrl();
     shareStatus.textContent = "";
     renderFixesList();
-    renderShareCardCanvas();
     showScreen(screenShare);
+    renderShareCardCanvas();
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => renderShareCardCanvas()).catch(() => {});
+    }
   }
 
   function renderFixesList() {
     fixesList.innerHTML = "";
-    // Show ONLY the player's 3 problems, one line each
     gState.slayedOrder.forEach((topic) => {
       const li = document.createElement("li");
       li.innerHTML = `<strong>${topic.toLowerCase()}:</strong> ${CONFIG.FIX_LINES[topic]}`;
@@ -1278,12 +1471,11 @@
     const brandName = (brandNameInput.value || "").trim();
     const gameUrl = getGameUrl();
 
-    // Background
     c.fillStyle = CONFIG.COLORS.cream;
     c.fillRect(0, 0, W, H);
 
-    // Subtle decorative dots
-    c.fillStyle = "rgba(30,20,18,0.06)";
+    // Subtle polka texture
+    c.fillStyle = "rgba(30,20,18,0.055)";
     for (let gx = 90; gx < W; gx += 120) {
       for (let gy = 100; gy < H; gy += 120) {
         c.beginPath();
@@ -1292,70 +1484,86 @@
       }
     }
 
-    // Outer poster frame
+    // Offset drop shadow behind main card
+    c.fillStyle = CONFIG.COLORS.burntToast;
+    c.beginPath();
+    c.roundRect(78, 102, W - 128, H - 172, 56);
+    c.fill();
+
+    // Main white poster card
     c.fillStyle = "#FFFFFF";
     c.strokeStyle = CONFIG.COLORS.burntToast;
     c.lineWidth = 10;
     c.beginPath();
-    c.roundRect(64, 84, W - 128, H - 168, 56);
+    c.roundRect(64, 84, W - 128, H - 172, 56);
     c.fill();
     c.stroke();
 
-    // Top badge row
+    // Top row: unsorted pill + brand name
     c.fillStyle = CONFIG.COLORS.jamRed;
     c.beginPath();
-    c.roundRect(120, 146, 260, 62, 31);
+    c.roundRect(120, 146, 250, 64, 32);
     c.fill();
     c.fillStyle = CONFIG.COLORS.cream;
     c.font = "800 32px 'Hanken Grotesk', sans-serif";
     c.textAlign = "center";
     c.textBaseline = "middle";
-    c.fillText("unsorted", 250, 178);
+    c.fillText("unsorted", 245, 179);
 
     if (brandName) {
       c.textAlign = "right";
       c.fillStyle = CONFIG.COLORS.burntToast;
-      c.font = "800 36px 'Hanken Grotesk', sans-serif";
-      c.fillText(brandName, W - 120, 178);
+      let bSize = 38;
+      c.font = `800 ${bSize}px 'Hanken Grotesk', sans-serif`;
+      while (c.measureText(brandName).width > 540 && bSize > 22) {
+        bSize -= 2;
+        c.font = `800 ${bSize}px 'Hanken Grotesk', sans-serif`;
+      }
+      c.fillText(brandName, W - 120, 179);
+    } else {
+      c.textAlign = "right";
+      c.fillStyle = "rgba(30,20,18,0.45)";
+      c.font = "700 28px 'Hanken Grotesk', sans-serif";
+      c.fillText("3 slayed · 2 sorted", W - 120, 179);
     }
 
-    // Headline card title
+    // Card title
     c.textAlign = "left";
     c.textBaseline = "alphabetic";
     c.fillStyle = CONFIG.COLORS.burntToast;
     c.font = "900 132px 'Sofia Sans Extra Condensed', sans-serif";
-    const titleBottomY = wrapCanvasText(c, cardTitle, 120, 380, W - 240, 124);
+    const titleBottomY = wrapCanvasText(c, cardTitle, 120, 376, W - 240, 124);
 
     // Accent bar
     c.fillStyle = CONFIG.COLORS.jamRed;
     c.fillRect(120, titleBottomY + 42, 180, 14);
 
-    // "nailed:" block (2 sorted topics)
-    let y = titleBottomY + 150;
+    // "nailed:" (2 sorted topics)
+    let y = titleBottomY + 148;
     c.fillStyle = CONFIG.COLORS.blueberry;
     c.font = "800 42px 'Hanken Grotesk', sans-serif";
     c.fillText("nailed:", 120, y);
 
     y += 32;
     qState.sorted.forEach((topic, idx) => {
-      const px = 120 + idx * 410;
+      const px = 120 + idx * 428;
       c.fillStyle = "#EEF4FF";
       c.strokeStyle = CONFIG.COLORS.blueberry;
       c.lineWidth = 5;
       c.beginPath();
-      c.roundRect(px, y, 385, 96, 24);
+      c.roundRect(px, y, 408, 98, 24);
       c.fill();
       c.stroke();
 
       c.fillStyle = CONFIG.COLORS.burntToast;
       c.font = "800 40px 'Hanken Grotesk', sans-serif";
       c.textAlign = "center";
-      c.fillText(topic.toLowerCase(), px + 192.5, y + 62);
+      c.fillText(topic.toLowerCase(), px + 204, y + 63);
     });
 
-    // "slayed:" block (3 monsters)
+    // "slayed:" (3 monsters)
     c.textAlign = "left";
-    y += 185;
+    y += 186;
     c.fillStyle = CONFIG.COLORS.blackcurrant;
     c.font = "800 42px 'Hanken Grotesk', sans-serif";
     c.fillText("slayed:", 120, y);
@@ -1370,7 +1578,6 @@
       c.fill();
       c.stroke();
 
-      // Jam splat dot
       c.fillStyle = CONFIG.COLORS.jamRed;
       c.beginPath();
       c.arc(178, y + 54, 18, 0, Math.PI * 2);
@@ -1382,8 +1589,8 @@
       y += 132;
     });
 
-    // Bottom prompt & link
-    const bottomY = H - 360;
+    // Bottom prompt, URL, footer
+    const bottomY = H - 366;
     c.strokeStyle = "rgba(30,20,18,0.16)";
     c.lineWidth = 4;
     c.beginPath();
@@ -1401,7 +1608,12 @@
 
     c.fillStyle = "rgba(30,20,18,0.68)";
     c.font = "700 34px 'Hanken Grotesk', sans-serif";
-    c.fillText(CONFIG.COPY.shareFooter, 120, H - 135);
+    c.fillText(CONFIG.COPY.shareFooter, 120, H - 140);
+
+    // Pre-cache PNG blob so share button fires synchronously inside user gesture
+    cardPreviewCanvas.toBlob((blob) => {
+      cachedCardBlob = blob;
+    }, "image/png");
   }
 
   brandNameInput.addEventListener("input", renderShareCardCanvas);
@@ -1416,6 +1628,33 @@
     return false;
   }
 
+  function downloadBlob(blob) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "unsorted-jammie-card.png";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function getCardBlobSyncOrAsync() {
+    if (cachedCardBlob) return Promise.resolve(cachedCardBlob);
+    return new Promise((resolve) => cardPreviewCanvas.toBlob(resolve, "image/png"));
+  }
+
+  btnDownloadCard.addEventListener("click", async () => {
+    sound.unlock();
+    const blob = await getCardBlobSyncOrAsync();
+    if (!blob) return;
+    downloadBlob(blob);
+    const gameUrl = getGameUrl();
+    const caption = CONFIG.COPY.shareCaptionTemplate.replace("{GAME_URL}", gameUrl);
+    await copyToClipboard(caption);
+    shareStatus.textContent = CONFIG.COPY.shareFallbackHint;
+  });
+
   btnShareCard.addEventListener("click", async () => {
     sound.unlock();
     const firstMonster = gState.slayedOrder[0] || qState.unsorted[0];
@@ -1423,12 +1662,14 @@
 
     const gameUrl = getGameUrl();
     const caption = CONFIG.COPY.shareCaptionTemplate.replace("{GAME_URL}", gameUrl);
-    await copyToClipboard(caption);
 
-    cardPreviewCanvas.toBlob(async (blob) => {
-      if (!blob) return;
-      const file = new File([blob], "unsorted-jammie-card.png", { type: "image/png" });
+    const blob = await getCardBlobSyncOrAsync();
+    if (!blob) return;
 
+    const file = new File([blob], "unsorted-jammie-card.png", { type: "image/png" });
+
+    // Invoke Web Share immediately inside user gesture
+    if (navigator.share) {
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         try {
           await navigator.share({
@@ -1437,23 +1678,19 @@
             text: caption,
             url: gameUrl
           });
-          shareStatus.textContent = "caption copied + shared!";
+          await copyToClipboard(caption);
+          shareStatus.textContent = "shared!";
           return;
         } catch (err) {
           if (err && err.name === "AbortError") return;
         }
       }
+    }
 
-      // Fallback: download image, copy link, show exact story sticker prompt
-      await copyToClipboard(gameUrl);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "unsorted-jammie-card.png";
-      a.click();
-      URL.revokeObjectURL(url);
-      shareStatus.textContent = CONFIG.COPY.shareFallbackHint;
-    }, "image/png");
+    // Fallback: download image, copy link, show exact story sticker prompt
+    downloadBlob(blob);
+    await copyToClipboard(gameUrl);
+    shareStatus.textContent = CONFIG.COPY.shareFallbackHint;
   });
 
   btnWaitlist.addEventListener("click", () => {
@@ -1473,6 +1710,7 @@
     qState.lastAnswer = null;
     qState.currentQuestion = null;
     qState.pickOptions = [];
+    cachedCardBlob = null;
     brandNameInput.value = "";
     showScreen(screenQuestions);
     loadNextQuestion();

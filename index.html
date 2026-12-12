@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>unsorted · jammie</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -11,108 +11,130 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="stage-wrap">
+  <div class="page-bg" aria-hidden="true"></div>
+
+  <div class="app-shell">
     <!-- Hidden SVG sprite container populated only if mascot sprite loads -->
     <div id="mascotSpriteHost" aria-hidden="true" hidden></div>
 
     <!-- SCREEN 1: FIVE QUESTIONS -->
     <section class="screen screen-questions active" id="screenQuestions" aria-label="Brand check">
-      <header class="q-header">
-        <div class="q-dots" id="qDots" aria-label="Question progress"></div>
-        <button class="mute-pill" id="btnMuteIntro" type="button" aria-label="Toggle sound">sound on</button>
-      </header>
+      <div class="stage-card stage-questions">
+        <header class="q-header">
+          <div class="brand-chip">
+            <span class="brand-dot"></span>
+            <span>unsorted</span>
+          </div>
+          <div class="q-dots" id="qDots" aria-label="Question progress"></div>
+          <button class="mute-pill" id="btnMuteIntro" type="button" aria-label="Toggle sound">sound on</button>
+        </header>
 
-      <p class="q-lead" id="qLead">your brand has unsorted stuff. let’s shoot it.</p>
+        <p class="q-lead" id="qLead">your brand has unsorted stuff. let’s shoot it.</p>
 
-      <main class="q-card" id="qCard">
-        <span class="q-topic-tag" id="qTopicTag">memory</span>
-        <h1 class="q-prompt" id="qPrompt"></h1>
-      </main>
+        <main class="q-card" id="qCard">
+          <span class="q-topic-tag" id="qTopicTag">memory</span>
+          <h1 class="q-prompt" id="qPrompt"></h1>
+        </main>
 
-      <!-- Standard two-button mode -->
-      <div class="q-actions" id="qActionsBinary">
-        <button class="btn-choice btn-unsorted" id="btnUnsorted" type="button">that’s me</button>
-        <button class="btn-choice btn-sorted" id="btnSorted" type="button">nah, sorted</button>
-      </div>
+        <!-- Standard two-button mode -->
+        <div class="q-actions" id="qActionsBinary">
+          <button class="btn-choice btn-unsorted" id="btnUnsorted" type="button">that’s me</button>
+          <button class="btn-choice btn-sorted" id="btnSorted" type="button">nah, sorted</button>
+        </div>
 
-      <!-- Forced-pick mode ("which hurts more?" or "which have you nailed?") -->
-      <div class="q-actions q-actions-pick" id="qActionsPick" hidden>
-        <p class="q-pick-label" id="qPickLabel"></p>
-        <button class="btn-pick" id="btnPickA" type="button"></button>
-        <button class="btn-pick" id="btnPickB" type="button"></button>
+        <!-- Forced-pick mode ("which hurts more?" or "which have you nailed?") -->
+        <div class="q-actions q-actions-pick" id="qActionsPick" hidden>
+          <p class="q-pick-label" id="qPickLabel"></p>
+          <button class="btn-pick" id="btnPickA" type="button"></button>
+          <button class="btn-pick" id="btnPickB" type="button"></button>
+        </div>
       </div>
     </section>
 
     <!-- SCREEN 2: HTML5 CANVAS GAME (360x640 scaled 9:16) -->
     <section class="screen screen-game" id="screenGame" aria-label="Unsorted game">
-      <div class="canvas-frame" id="canvasFrame">
-        <canvas id="gameCanvas" width="360" height="640"></canvas>
+      <div class="stage-card stage-game">
+        <div class="canvas-frame" id="canvasFrame">
+          <canvas id="gameCanvas" width="360" height="640"></canvas>
 
-        <!-- Mascot cheering beside the player (hidden unless sprite.svg loads) -->
-        <div class="mascot-slot" id="mascotSlot" hidden aria-hidden="true">
-          <svg class="mascot-svg" viewBox="-14 -30 156 180">
-            <use id="mascotUse" href="#jm-celebrating"></use>
-          </svg>
+          <!-- Mascot cheering beside the player (hidden unless sprite.svg loads) -->
+          <div class="mascot-slot" id="mascotSlot" hidden aria-hidden="true">
+            <svg class="mascot-svg" viewBox="-14 -30 156 180">
+              <use id="mascotUse" href="#jm-celebrating"></use>
+            </svg>
+          </div>
+
+          <!-- HUD overlays matching spec layout -->
+          <div class="hud-top">
+            <div class="hud-round" id="hudRound">round 1: clear what’s sorted</div>
+            <button class="hud-mute" id="btnMuteGame" type="button" aria-label="Toggle sound">🔊</button>
+          </div>
+
+          <div class="hud-coin-badge" id="hudCoinBadge" hidden>
+            <span class="coin-mini">J</span>
+            <span>1 coin</span>
+          </div>
+
+          <!-- Shop icon above fire in round 2 -->
+          <button class="hud-shop" id="btnShop" type="button" hidden aria-label="Buy jam gun for 1 coin">
+            <span class="shop-badge">1 coin</span>
+            <span class="shop-gun-title">jam gun</span>
+            <span class="shop-tap">tap to buy</span>
+          </button>
+
+          <button class="hud-fire" id="btnFire" type="button">fire</button>
         </div>
-
-        <!-- HUD overlays matching spec layout -->
-        <div class="hud-top">
-          <div class="hud-round" id="hudRound">round 1: clear what’s sorted</div>
-          <button class="hud-mute" id="btnMuteGame" type="button" aria-label="Toggle sound">🔊</button>
-        </div>
-
-        <div class="hud-coin-badge" id="hudCoinBadge" hidden>
-          <span class="coin-mini">J</span>
-          <span>1 coin</span>
-        </div>
-
-        <!-- Shop icon above fire in round 2 -->
-        <button class="hud-shop" id="btnShop" type="button" hidden aria-label="Buy jam gun for 1 coin">
-          <span class="shop-badge">1 coin</span>
-          <span class="shop-gun-title">jam gun</span>
-          <span class="shop-tap">tap to buy</span>
-        </button>
-
-        <button class="hud-fire" id="btnFire" type="button">fire</button>
+        <p class="desktop-hint" id="desktopHint">move mouse or drag to aim · click or space to fire</p>
       </div>
     </section>
 
     <!-- SCREEN 3: SHARE CARD, FIXES & WAITLIST -->
     <section class="screen screen-share" id="screenShare" aria-label="Your brand card">
-      <div class="share-scroll">
-        <div class="card-preview-wrap">
-          <canvas id="cardPreviewCanvas" width="1080" height="1920" aria-label="Your shareable brand card"></canvas>
-        </div>
+      <div class="stage-card stage-share">
+        <div class="share-layout">
+          <div class="share-left">
+            <div class="card-preview-wrap">
+              <canvas id="cardPreviewCanvas" width="1080" height="1920" aria-label="Your shareable brand card"></canvas>
+            </div>
+          </div>
 
-        <label class="brand-input-row">
-          <span class="brand-input-label">brand name (optional)</span>
-          <input
-            type="text"
-            id="brandNameInput"
-            maxlength="28"
-            placeholder="type your brand name"
-            autocomplete="off"
-          />
-        </label>
+          <div class="share-right">
+            <div class="share-controls-scroll">
+              <label class="brand-input-row">
+                <span class="brand-input-label">brand name (optional)</span>
+                <input
+                  type="text"
+                  id="brandNameInput"
+                  maxlength="28"
+                  placeholder="type your brand name"
+                  autocomplete="off"
+                />
+              </label>
 
-        <button class="btn-share" id="btnShareCard" type="button">share my card</button>
-        <p class="share-status" id="shareStatus" role="status" aria-live="polite"></p>
+              <div class="share-btn-row">
+                <button class="btn-share" id="btnShareCard" type="button">share my card</button>
+                <button class="btn-download-icon" id="btnDownloadCard" type="button" title="save image" aria-label="Save card PNG">↓</button>
+              </div>
+              <p class="share-status" id="shareStatus" role="status" aria-live="polite"></p>
 
-        <section class="fixes-block" aria-label="How Jammie fixes your 3 problems">
-          <h2 class="fixes-heading">your 3 problems, sorted:</h2>
-          <ul class="fixes-list" id="fixesList"></ul>
-        </section>
+              <section class="fixes-block" aria-label="How Jammie fixes your 3 problems">
+                <h2 class="fixes-heading">your 3 problems, sorted:</h2>
+                <ul class="fixes-list" id="fixesList"></ul>
+              </section>
 
-        <div class="play-again-wrap">
-          <button class="btn-play-again" id="btnPlayAgain" type="button">play again</button>
+              <div class="play-again-wrap">
+                <button class="btn-play-again" id="btnPlayAgain" type="button">play again</button>
+              </div>
+            </div>
+
+            <footer class="waitlist-dock">
+              <a class="btn-waitlist" id="btnWaitlist" href="https://jammie.ai?ref=unsorted" target="_blank" rel="noopener">
+                join the jammie waitlist
+              </a>
+            </footer>
+          </div>
         </div>
       </div>
-
-      <footer class="waitlist-dock">
-        <a class="btn-waitlist" id="btnWaitlist" href="https://jammie.ai" target="_blank" rel="noopener">
-          join the jammie waitlist
-        </a>
-      </footer>
     </section>
   </div>
 
