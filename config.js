@@ -5,7 +5,7 @@ const CONFIG = {
   // Replace with the campaign or team tag used for this game build.
   TEAM_TAG: "unsorted",
   // Set to the live hosted URL; falls back to the current game URL when blank.
-  GAME_URL: "",
+  GAME_URL: "https://amitk.tech",
   MASCOT_SPRITE_URL: "https://design.jammie.ai/assets/mascot/svg/sprite.svg",
   BG_IMAGES: {
     web: "bg/jammie_ai_web_background.svg",
