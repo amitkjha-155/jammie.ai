@@ -308,7 +308,7 @@
   async function fetchAiAdaptive(payload) {
     if (!CONFIG.AI_ENDPOINT) return null;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+    const timer = setTimeout(() => controller.abort(), 6500);
     try {
       const resp = await fetch(CONFIG.AI_ENDPOINT, {
         method: "POST",

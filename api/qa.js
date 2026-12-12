@@ -81,7 +81,7 @@ export default async function handler(req, res) {
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
         generationConfig: {
           temperature: 0.6,
-          maxOutputTokens: 220,
+          maxOutputTokens: 350,
           responseMimeType: "application/json"
         }
       })
@@ -93,7 +93,10 @@ export default async function handler(req, res) {
     }
 
     const data = await upstream.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+    const raw = (data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}")
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
     const parsed = JSON.parse(raw);
 
     return res.status(200).json(parsed);
