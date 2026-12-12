@@ -225,6 +225,21 @@ input:focus-visible {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+.q-card.is-loading {
+  opacity: 0.72;
+}
+
+.q-card.is-loading .q-prompt {
+  color: var(--burnt-soft);
+}
+
+.btn-choice:disabled,
+.btn-pick:disabled {
+  opacity: 0.5;
+  cursor: wait;
+  transform: none;
+}
+
 .q-topic-tag {
   font-family: var(--font-body);
   font-size: 12px;

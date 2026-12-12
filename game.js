@@ -249,9 +249,12 @@
     usedTopics: new Set(),
     unsorted: [],
     sorted: [],
+    history: [],
     lastAnswer: null,
     currentQuestion: null,
-    pickOptions: []
+    pickOptions: [],
+    isLoading: false,
+    requestToken: 0
   };
 
   function detectShareArrival() {
@@ -290,7 +293,39 @@
     qCard.style.animation = "";
   }
 
-  function loadNextQuestion() {
+  function setQuestionLoading(loading, topicLabel = "ai") {
+    qState.isLoading = loading;
+    [btnUnsorted, btnSorted, btnPickA, btnPickB].forEach((b) => {
+      if (b) b.disabled = loading;
+    });
+    if (qCard) qCard.classList.toggle("is-loading", loading);
+    if (loading) {
+      qTopicTag.textContent = topicLabel;
+      qPrompt.textContent = "reading your answer...";
+    }
+  }
+
+  async function fetchAiAdaptive(payload) {
+    if (!CONFIG.AI_ENDPOINT) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const resp = await fetch(CONFIG.AI_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (!resp.ok) return null;
+      return await resp.json();
+    } catch (_) {
+      clearTimeout(timer);
+      return null;
+    }
+  }
+
+  async function loadNextQuestion() {
     renderDots();
     retriggerCardAnim();
 
@@ -300,19 +335,44 @@
     }
 
     const unused = getUnusedTopics();
+    const token = ++qState.requestToken;
 
+    // Question 1 is ALWAYS the same basic question from Set 1 (instant load)
+    if (qState.step === 0) {
+      qActionsBinary.hidden = false;
+      qActionsPick.hidden = true;
+      const chosen = pickRandom(CONFIG.QUESTIONS.set1);
+      qState.currentQuestion = chosen;
+      qTopicTag.textContent = chosen.topic.toLowerCase();
+      qPrompt.textContent = chosen.text;
+      return;
+    }
+
+    // Questions 2-5: generated via Gemini API based on Q1 answer (+ history), with 3:2 lock & static fallback
     if (qState.sorted.length >= 2 && qState.unsorted.length < 3) {
       const shuffled = [...unused].sort(() => Math.random() - 0.5).slice(0, 2);
-      qState.pickOptions = shuffled.map((topic) => ({
-        topic,
-        text: CONFIG.QUESTIONS.setB[topic],
-        countsAs: "unsorted"
-      }));
-      qTopicTag.textContent = "pick one";
-      qPrompt.textContent = CONFIG.COPY.promptHurtsMore;
       qActionsBinary.hidden = true;
       qActionsPick.hidden = false;
       qPickLabel.textContent = "tap the one that stings more";
+      setQuestionLoading(true, "pick one · ai");
+
+      const aiData = await fetchAiAdaptive({
+        mode: "next_pick",
+        kind: "hurts",
+        topics: shuffled,
+        history: qState.history
+      });
+      if (token !== qState.requestToken) return;
+
+      const aiOpts = aiData && Array.isArray(aiData.options) && aiData.options.length >= 2 ? aiData.options : null;
+      qState.pickOptions = shuffled.map((topic, i) => ({
+        topic,
+        text: aiOpts && typeof aiOpts[i] === "string" && aiOpts[i].trim() ? aiOpts[i].trim() : CONFIG.QUESTIONS.setB[topic],
+        countsAs: "unsorted"
+      }));
+      setQuestionLoading(false);
+      qTopicTag.textContent = aiOpts ? "pick one · ai" : "pick one";
+      qPrompt.textContent = CONFIG.COPY.promptHurtsMore;
       btnPickA.textContent = qState.pickOptions[0].text;
       btnPickB.textContent = qState.pickOptions[1].text;
       return;
@@ -320,16 +380,28 @@
 
     if (qState.unsorted.length >= 3 && qState.sorted.length < 2) {
       const shuffled = [...unused].sort(() => Math.random() - 0.5).slice(0, 2);
-      qState.pickOptions = shuffled.map((topic) => ({
-        topic,
-        text: CONFIG.QUESTIONS.nailed[topic],
-        countsAs: "sorted"
-      }));
-      qTopicTag.textContent = "pick one";
-      qPrompt.textContent = CONFIG.COPY.promptNailed;
       qActionsBinary.hidden = true;
       qActionsPick.hidden = false;
       qPickLabel.textContent = "tap the one you’ve got down";
+      setQuestionLoading(true, "pick one · ai");
+
+      const aiData = await fetchAiAdaptive({
+        mode: "next_pick",
+        kind: "nailed",
+        topics: shuffled,
+        history: qState.history
+      });
+      if (token !== qState.requestToken) return;
+
+      const aiOpts = aiData && Array.isArray(aiData.options) && aiData.options.length >= 2 ? aiData.options : null;
+      qState.pickOptions = shuffled.map((topic, i) => ({
+        topic,
+        text: aiOpts && typeof aiOpts[i] === "string" && aiOpts[i].trim() ? aiOpts[i].trim() : CONFIG.QUESTIONS.nailed[topic],
+        countsAs: "sorted"
+      }));
+      setQuestionLoading(false);
+      qTopicTag.textContent = aiOpts ? "pick one · ai" : "pick one";
+      qPrompt.textContent = CONFIG.COPY.promptNailed;
       btnPickA.textContent = qState.pickOptions[0].text;
       btnPickB.textContent = qState.pickOptions[1].text;
       return;
@@ -338,17 +410,25 @@
     qActionsBinary.hidden = false;
     qActionsPick.hidden = true;
 
-    let chosen;
-    if (qState.step === 0) {
-      chosen = pickRandom(CONFIG.QUESTIONS.set1);
-    } else {
-      const topic = pickRandom(unused);
-      const bank = qState.lastAnswer === "unsorted" ? CONFIG.QUESTIONS.setA : CONFIG.QUESTIONS.setB;
-      chosen = { topic, text: bank[topic] };
-    }
+    const topic = pickRandom(unused);
+    const tone = qState.lastAnswer === "unsorted" ? "mild" : "sharp";
+    const fallbackBank = tone === "mild" ? CONFIG.QUESTIONS.setA : CONFIG.QUESTIONS.setB;
+    setQuestionLoading(true, `${topic.toLowerCase()} · ai`);
 
+    const aiData = await fetchAiAdaptive({
+      mode: "next_question",
+      topic,
+      tone,
+      history: qState.history
+    });
+    if (token !== qState.requestToken) return;
+
+    const aiText = aiData && typeof aiData.text === "string" && aiData.text.trim() ? aiData.text.trim() : null;
+    const chosen = { topic, text: aiText || fallbackBank[topic] };
+
+    setQuestionLoading(false);
     qState.currentQuestion = chosen;
-    qTopicTag.textContent = chosen.topic.toLowerCase();
+    qTopicTag.textContent = aiText ? `${topic.toLowerCase()} · ai` : topic.toLowerCase();
     qPrompt.textContent = chosen.text;
   }
 
@@ -361,11 +441,18 @@
   }
 
   function answerBinary(type) {
+    if (qState.isLoading || !qState.currentQuestion) return;
     handleFirstTap();
     sound.playPop();
-    const { topic } = qState.currentQuestion;
+    const { topic, text } = qState.currentQuestion;
     qState.usedTopics.add(topic);
     qState.lastAnswer = type;
+    qState.history.push({
+      step: qState.step + 1,
+      topic,
+      text,
+      answer: type === "unsorted" ? CONFIG.COPY.btnUnsorted : CONFIG.COPY.btnSorted
+    });
     if (type === "unsorted") qState.unsorted.push(topic);
     else qState.sorted.push(topic);
     qState.step += 1;
@@ -373,10 +460,17 @@
   }
 
   function answerPick(idx) {
+    if (qState.isLoading || !qState.pickOptions[idx]) return;
     handleFirstTap();
     sound.playPop();
     const opt = qState.pickOptions[idx];
     qState.usedTopics.add(opt.topic);
+    qState.history.push({
+      step: qState.step + 1,
+      topic: opt.topic,
+      text: opt.text,
+      answer: opt.countsAs === "unsorted" ? CONFIG.COPY.btnUnsorted : CONFIG.COPY.btnSorted
+    });
     if (opt.countsAs === "unsorted") qState.unsorted.push(opt.topic);
     else qState.sorted.push(opt.topic);
     qState.step += 1;
@@ -447,7 +541,8 @@
     slayedOrder: [],
     clutterCleared: 0,
     coinAnim: null,
-    aimLockTarget: null
+    aimLockTarget: null,
+    cardInsight: ""
   };
 
   function setupCanvasDPR() {
@@ -533,6 +628,9 @@
     gState.clutterCleared = 0;
     gState.coinAnim = null;
     gState.aimLockTarget = null;
+    gState.cardInsight = "";
+
+    prefetchCardInsight();
 
     hudRound.textContent = CONFIG.COPY.round1Title;
     hudRound.classList.remove("is-glow");
@@ -1544,6 +1642,32 @@
   // =========================================================
   let cachedCardBlob = null;
 
+  async function prefetchCardInsight() {
+    const aiData = await fetchAiAdaptive({
+      mode: "card_insight",
+      brandName: (brandNameInput.value || "").trim(),
+      slayed: qState.unsorted,
+      sorted: qState.sorted,
+      history: qState.history
+    });
+    if (aiData && typeof aiData.insight === "string" && aiData.insight.trim()) {
+      gState.cardInsight = aiData.insight.trim();
+      if (screenShare.classList.contains("active")) {
+        renderShareCardCanvas();
+      }
+    }
+  }
+
+  function getFallbackCardInsight(firstMonster) {
+    const base =
+      (CONFIG.CARD_INSIGHTS && CONFIG.CARD_INSIGHTS[firstMonster]) ||
+      "your brand has strong instincts, but scattered systems slow every launch.";
+    const nailedOne = (qState.sorted[0] || "").toLowerCase();
+    return nailedOne
+      ? `you nailed ${nailedOne}, yet ${base}`
+      : base;
+  }
+
   function openShareScreen() {
     track("finished", {
       firstMonster: gState.slayedOrder[0],
@@ -1751,66 +1875,114 @@
     c.textAlign = "left";
     c.textBaseline = "alphabetic";
     c.fillStyle = CONFIG.COLORS.burntToast;
-    c.font = "900 132px 'Sofia Sans Extra Condensed', sans-serif";
-    const titleBottomY = wrapCanvasText(c, cardTitle, 120, 376, W - 240, 124);
+    c.font = "900 120px 'Sofia Sans Extra Condensed', sans-serif";
+    const titleBottomY = wrapCanvasText(c, cardTitle, 120, 344, W - 240, 112);
 
     // Accent bar
     c.fillStyle = CONFIG.COLORS.jamRed;
-    c.fillRect(120, titleBottomY + 42, 180, 14);
+    c.fillRect(120, titleBottomY + 26, 180, 12);
+
+    // Prominent user insight callout in noticeably larger text
+    const insightText = gState.cardInsight || getFallbackCardInsight(firstMonster);
+    const insightBoxY = titleBottomY + 62;
+    const insightMaxW = W - 308;
+
+    // Measure insight lines first so the callout box fits dynamically
+    c.font = "800 48px 'Hanken Grotesk', sans-serif";
+    const words = insightText.split(" ");
+    const insightLines = [];
+    let curLine = "";
+    for (let i = 0; i < words.length; i++) {
+      const test = curLine ? `${curLine} ${words[i]}` : words[i];
+      if (c.measureText(test).width > insightMaxW && curLine) {
+        insightLines.push(curLine);
+        curLine = words[i];
+      } else {
+        curLine = test;
+      }
+    }
+    if (curLine) insightLines.push(curLine);
+    const clampedLines = insightLines.slice(0, 4);
+    const insightLineH = 58;
+    const insightBoxH = 92 + clampedLines.length * insightLineH;
+
+    c.fillStyle = "#FFF6E5";
+    c.strokeStyle = CONFIG.COLORS.burntToast;
+    c.lineWidth = 5;
+    c.beginPath();
+    c.roundRect(120, insightBoxY, W - 240, insightBoxH, 26);
+    c.fill();
+    c.stroke();
+
+    // Bold red left accent stripe inside insight box
+    c.fillStyle = CONFIG.COLORS.jamRed;
+    c.beginPath();
+    c.roundRect(120, insightBoxY, 18, insightBoxH, [26, 0, 0, 26]);
+    c.fill();
+
+    c.fillStyle = CONFIG.COLORS.jamRed;
+    c.font = "800 30px 'Hanken Grotesk', sans-serif";
+    c.fillText("what we noticed:", 164, insightBoxY + 52);
+
+    c.fillStyle = CONFIG.COLORS.burntToast;
+    c.font = "800 48px 'Hanken Grotesk', sans-serif";
+    clampedLines.forEach((ln, idx) => {
+      c.fillText(ln, 164, insightBoxY + 114 + idx * insightLineH);
+    });
 
     // "nailed:" (2 sorted topics)
-    let y = titleBottomY + 148;
+    let y = insightBoxY + insightBoxH + 58;
     c.fillStyle = CONFIG.COLORS.blueberry;
-    c.font = "800 42px 'Hanken Grotesk', sans-serif";
+    c.font = "800 38px 'Hanken Grotesk', sans-serif";
     c.fillText("nailed:", 120, y);
 
-    y += 32;
+    y += 24;
     qState.sorted.forEach((topic, idx) => {
       const px = 120 + idx * 428;
       c.fillStyle = "#EEF4FF";
       c.strokeStyle = CONFIG.COLORS.blueberry;
       c.lineWidth = 5;
       c.beginPath();
-      c.roundRect(px, y, 408, 98, 24);
+      c.roundRect(px, y, 408, 84, 22);
       c.fill();
       c.stroke();
 
       c.fillStyle = CONFIG.COLORS.burntToast;
-      c.font = "800 40px 'Hanken Grotesk', sans-serif";
+      c.font = "800 38px 'Hanken Grotesk', sans-serif";
       c.textAlign = "center";
-      c.fillText(topic.toLowerCase(), px + 204, y + 63);
+      c.fillText(topic.toLowerCase(), px + 204, y + 55);
     });
 
     // "slayed:" (3 monsters)
     c.textAlign = "left";
-    y += 186;
+    y += 148;
     c.fillStyle = CONFIG.COLORS.blackcurrant;
-    c.font = "800 42px 'Hanken Grotesk', sans-serif";
+    c.font = "800 38px 'Hanken Grotesk', sans-serif";
     c.fillText("slayed:", 120, y);
 
-    y += 34;
+    y += 24;
     gState.slayedOrder.forEach((topic) => {
       c.fillStyle = "#F5EFFB";
       c.strokeStyle = CONFIG.COLORS.blackcurrant;
       c.lineWidth = 5;
       c.beginPath();
-      c.roundRect(120, y, W - 240, 108, 24);
+      c.roundRect(120, y, W - 240, 86, 22);
       c.fill();
       c.stroke();
 
       c.fillStyle = CONFIG.COLORS.jamRed;
       c.beginPath();
-      c.arc(178, y + 54, 18, 0, Math.PI * 2);
+      c.arc(174, y + 43, 15, 0, Math.PI * 2);
       c.fill();
 
       c.fillStyle = CONFIG.COLORS.burntToast;
-      c.font = "800 44px 'Hanken Grotesk', sans-serif";
-      c.fillText(topic.toLowerCase(), 220, y + 68);
-      y += 132;
+      c.font = "800 40px 'Hanken Grotesk', sans-serif";
+      c.fillText(topic.toLowerCase(), 212, y + 56);
+      y += 104;
     });
 
     // Bottom prompt, URL, footer
-    const bottomY = H - 366;
+    const bottomY = Math.max(y + 28, H - 320);
     c.strokeStyle = "rgba(30,20,18,0.16)";
     c.lineWidth = 4;
     c.beginPath();
@@ -1819,16 +1991,16 @@
     c.stroke();
 
     c.fillStyle = CONFIG.COLORS.burntToast;
-    c.font = "800 60px 'Sofia Sans Extra Condensed', sans-serif";
-    c.fillText(CONFIG.COPY.shareTitlePrompt, 120, bottomY + 86);
+    c.font = "800 56px 'Sofia Sans Extra Condensed', sans-serif";
+    c.fillText(CONFIG.COPY.shareTitlePrompt, 120, bottomY + 76);
 
     c.fillStyle = CONFIG.COLORS.jamRed;
-    c.font = "700 32px 'Hanken Grotesk', sans-serif";
-    wrapCanvasText(c, gameUrl, 120, bottomY + 144, W - 240, 40);
+    c.font = "700 30px 'Hanken Grotesk', sans-serif";
+    wrapCanvasText(c, gameUrl, 120, bottomY + 128, W - 240, 38);
 
     c.fillStyle = "rgba(30,20,18,0.68)";
-    c.font = "700 34px 'Hanken Grotesk', sans-serif";
-    c.fillText(CONFIG.COPY.shareFooter, 120, H - 140);
+    c.font = "700 32px 'Hanken Grotesk', sans-serif";
+    c.fillText(CONFIG.COPY.shareFooter, 120, H - 126);
 
     // Pre-cache PNG blob so share button fires synchronously inside user gesture
     cardPreviewCanvas.toBlob((blob) => {
@@ -1927,9 +2099,12 @@
     qState.usedTopics = new Set();
     qState.unsorted = [];
     qState.sorted = [];
+    qState.history = [];
     qState.lastAnswer = null;
     qState.currentQuestion = null;
     qState.pickOptions = [];
+    qState.isLoading = false;
+    qState.requestToken += 1;
     cachedCardBlob = null;
     brandNameInput.value = "";
     askInput.value = "";

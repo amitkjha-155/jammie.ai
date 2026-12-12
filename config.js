@@ -84,6 +84,15 @@ const CONFIG = {
     AI: "the AI babysitter"
   },
 
+  CARD_INSIGHTS: {
+    Brief: "you carry the whole brand in your head, so every handoff starts from scratch.",
+    Customer: "you ship fast, but you’re still guessing the exact words that make buyers click.",
+    Competitors: "you stay heads-down building, yet rival launches keep catching you off guard.",
+    Voice: "your ideas are strong, but every channel still sounds like a different person.",
+    Memory: "your brand knowledge lives in scattered chats instead of one clear home.",
+    AI: "you spend more time fixing generic AI drafts than shipping real work."
+  },
+
   FIX_LINES: {
     Brief: "jammie reads your site and store, so you don’t start from zero.",
     Customer: "jammie learns from your ads and reviews what buyers care about.",

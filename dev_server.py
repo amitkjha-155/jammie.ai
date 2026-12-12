@@ -74,14 +74,63 @@ class UnsortedHandler(http.server.SimpleHTTPRequestHandler):
             mode = body.get("mode", "ask")
             question = str(body.get("question", ""))[:280]
             topic = str(body.get("topic", ""))
+            tone = str(body.get("tone", "sharp"))
+            kind = str(body.get("kind", "hurts"))
+            topics = body.get("topics") or []
+            history = body.get("history") or []
             brand_name = str(body.get("brandName", ""))
             slayed = body.get("slayed") or []
             sorted_topics = body.get("sorted") or []
 
             if mode == "next_question":
+                q1 = (
+                    f'Q1 ({history[0].get("topic", "")}): "{history[0].get("text", "")}" -> '
+                    f'player answered "{history[0].get("answer", "")}".'
+                    if history
+                    else ""
+                )
+                rest = " ".join(
+                    f'Q{h.get("step", "")} ({h.get("topic", "")}): "{h.get("text", "")}" -> "{h.get("answer", "")}"'
+                    for h in history[1:]
+                )
+                style_hint = (
+                    "Make it mild and relatable so a founder might say 'nah, sorted'."
+                    if tone == "mild"
+                    else "Make it sharp and stinging so a founder might say 'that’s me'."
+                )
                 user_prompt = (
-                    f'Write 1 sharp diagnostic statement (<14 words) in lowercase for the brand topic "{topic}". '
-                    'Return JSON: {"text": "..."}'
+                    f'{q1} {rest} Based on their Q1 answer, write 1 short lowercase brand statement '
+                    f'(<15 words, second-person "you"/"your", no quotes) for topic "{topic}". '
+                    f'{style_hint} Return JSON: {{"text": "..."}}'
+                )
+            elif mode == "next_pick":
+                q1 = (
+                    f'Q1 ({history[0].get("topic", "")}): "{history[0].get("text", "")}" -> '
+                    f'player answered "{history[0].get("answer", "")}".'
+                    if history
+                    else ""
+                )
+                kind_hint = (
+                    "Write two sharp brand pain statements (<13 words each, lowercase) so the player picks which hurts more."
+                    if kind == "hurts"
+                    else "Write two positive brand strength statements (<13 words each, lowercase) so the player picks which they have nailed."
+                )
+                t0 = topics[0] if len(topics) > 0 else ""
+                t1 = topics[1] if len(topics) > 1 else ""
+                user_prompt = (
+                    f'{q1} Based on their Q1 answer, for topics "{t0}" and "{t1}", {kind_hint} '
+                    'Return JSON: {"options": ["option for first topic", "option for second topic"]}'
+                )
+            elif mode == "card_insight":
+                hist_text = " ".join(
+                    f'Q{h.get("step", "")} ({h.get("topic", "")}): "{h.get("text", "")}" -> "{h.get("answer", "")}"'
+                    for h in history
+                )
+                user_prompt = (
+                    f'Brand: "{brand_name or "this founder"}". Answers: {hist_text}. '
+                    f'Unsorted problems: {", ".join(slayed)}. Sorted strengths: {", ".join(sorted_topics)}. '
+                    'Write 1 sharp, personal insight (11-16 words, lowercase, second-person "you"/"your", no quotes) '
+                    'summarizing the real pattern in their brand. Return JSON: {"insight": "..."}'
                 )
             elif mode == "diagnose":
                 user_prompt = (
