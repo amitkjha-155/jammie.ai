@@ -1,5 +1,6 @@
 .env
 .env.local
 .env.*.local
+.netlify/
 .DS_Store
 __pycache__/
