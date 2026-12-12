@@ -211,6 +211,12 @@
   const btnDownloadCard = document.getElementById("btnDownloadCard");
   const shareStatus = document.getElementById("shareStatus");
   const fixesList = document.getElementById("fixesList");
+  const askChips = document.getElementById("askChips");
+  const askForm = document.getElementById("askForm");
+  const askInput = document.getElementById("askInput");
+  const btnAsk = document.getElementById("btnAsk");
+  const askAnswer = document.getElementById("askAnswer");
+  const askBadge = document.getElementById("askBadge");
   const btnWaitlist = document.getElementById("btnWaitlist");
   const btnPlayAgain = document.getElementById("btnPlayAgain");
 
@@ -397,13 +403,29 @@
     img.src = url;
   })();
 
+  let bgWebImg = null;
+  let bgMobileImg = null;
+  (function preloadBackgroundSvgs() {
+    if (!CONFIG.BG_IMAGES) return;
+    if (CONFIG.BG_IMAGES.web) {
+      const wImg = new Image();
+      wImg.onload = () => { bgWebImg = wImg; };
+      wImg.src = CONFIG.BG_IMAGES.web;
+    }
+    if (CONFIG.BG_IMAGES.mobile) {
+      const mImg = new Image();
+      mImg.onload = () => { bgMobileImg = mImg; };
+      mImg.src = CONFIG.BG_IMAGES.mobile;
+    }
+  })();
+
   const GUN_PIVOT_X = CONFIG.GAME.playerX + 10; // 60
   const GUN_PIVOT_Y = CONFIG.GAME.playerY - 10; // 570
 
   const gState = {
     rafId: null,
     lastTime: 0,
-    phase: "idle", // 'round1' | 'coin' | 'round2' | 'done' | 'stopped'
+    phase: "idle", // 'round1' | 'coin' | 'trade' | 'round2' | 'done' | 'stopped'
     phaseTime: 0,
     aimAngleDeg: 48,
     targetAimDeg: 48,
@@ -592,12 +614,21 @@
       color: CONFIG.COLORS.jamRed,
       life: 1.1
     });
+    if (gState.phase === "trade") {
+      gState.phase = "round2";
+      gState.phaseTime = 0;
+    }
   }
 
   // Unified mouse + touch aiming & firing
   gameCanvas.addEventListener("pointerdown", (e) => {
     sound.unlock();
     const pt = getCanvasCoords(e.clientX, e.clientY);
+    // Allow tapping the glowing jam gun trade banner directly during 'trade'
+    if (gState.phase === "trade" && pt.y >= 170 && pt.y <= 395 && pt.x >= 40 && pt.x <= 320) {
+      buyJamGun();
+      return;
+    }
     updateAimFromPoint(pt.x, pt.y, true);
 
     if (e.pointerType === "mouse") {
@@ -690,8 +721,8 @@
     gState.coinAnim = { x: 180, y: 250, spin: 0 };
   }
 
-  function enterRound2() {
-    gState.phase = "round2";
+  function enterTradePhase() {
+    gState.phase = "trade";
     gState.phaseTime = 0;
     gState.coinAnim = null;
     hudRound.textContent = CONFIG.COPY.round2Title;
@@ -699,6 +730,17 @@
     hudCoinBadge.hidden = false;
     btnShop.hidden = false;
     spawnRound2Crumplers();
+    sound.playCoin();
+  }
+
+  function enterRound2() {
+    gState.phase = "round2";
+    gState.phaseTime = 0;
+    gState.coinAnim = null;
+    hudRound.textContent = CONFIG.COPY.round2Title;
+    hudRound.classList.add("is-glow");
+    hudCoinBadge.hidden = false;
+    btnShop.hidden = gState.hasJamGun;
   }
 
   // Check if aim ray intersects any active target for crisp reticle lock feedback
@@ -847,7 +889,23 @@
 
     if (gState.phase === "coin" && gState.coinAnim) {
       gState.coinAnim.spin += dt * 5.2;
-      if (gState.phaseTime >= 1.85) {
+      if (gState.phaseTime >= 1.5) {
+        enterTradePhase();
+      }
+    }
+
+    if (gState.phase === "trade") {
+      // Let the first big monster start peeking in at the top right during the trade spotlight
+      const firstMonster = gState.crumplers[0];
+      if (firstMonster && firstMonster.alive) {
+        firstMonster.active = true;
+        firstMonster.elapsed += dt * 0.65;
+        const prog = Math.min(0.22, firstMonster.elapsed / CONFIG.GAME.pathDuration);
+        const pos = computePathPos(prog, firstMonster.startYFrac, firstMonster.waveAmp, firstMonster.waveFreq);
+        firstMonster.x = pos.x;
+        firstMonster.y = pos.y;
+      }
+      if (gState.phaseTime >= 2.3) {
         enterRound2();
       }
     }
@@ -900,11 +958,19 @@
               const slotIdx = gState.slayedOrder.length;
               gState.slayedOrder.push(m.topic);
               gState.clutterCleared = Math.min(3, gState.slayedOrder.length);
+              // Dust poof where the cleared messy clutter item sat
+              const clutterCoords = [
+                { x: 108, y: 228 },
+                { x: 256, y: 298 },
+                { x: 110, y: 380 }
+              ];
+              const cc = clutterCoords[slotIdx];
+              if (cc) spawnBurst(cc.x, cc.y, CONFIG.COLORS.sand, 10);
               gState.shelfCards.push({
                 topic: m.label,
                 startX: m.x,
                 startY: m.y,
-                targetX: 82 + slotIdx * 84,
+                targetX: 96 + slotIdx * 84,
                 targetY: 118,
                 t: 0
               });
@@ -933,88 +999,37 @@
   // 7. CANVAS DRAWING
   // =========================================================
   function drawBackground() {
-    ctx.fillStyle = CONFIG.COLORS.cream;
-    ctx.fillRect(0, 0, CONFIG.GAME.width, CONFIG.GAME.height);
+    const W = CONFIG.GAME.width;
+    const H = CONFIG.GAME.height;
+    const isDesktop = window.innerWidth >= 560;
 
-    // Subtle warm ground line at player's feet
-    ctx.save();
-    ctx.fillStyle = "rgba(30,20,18,0.06)";
-    ctx.fillRect(0, 608, CONFIG.GAME.width, 32);
-    ctx.restore();
+    // Fallback base matching the SVG background color while image decodes
+    ctx.fillStyle = "#FDF3E3";
+    ctx.fillRect(0, 0, W, H);
 
-    // Background shelf with subtle brackets
-    ctx.save();
-    ctx.globalAlpha = 0.28 + gState.clutterCleared * 0.16;
-    ctx.fillStyle = CONFIG.COLORS.sand;
-    ctx.strokeStyle = CONFIG.COLORS.burntToast;
-    ctx.lineWidth = 2;
-    ctx.fillRect(62, 156, 8, 10);
-    ctx.fillRect(290, 156, 8, 10);
-    ctx.beginPath();
-    ctx.roundRect(42, 146, 276, 11, 5);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-
-    // Messy clutter items (faint so targets pop clearly)
-    if (gState.clutterCleared < 1) {
+    // Draw ONLY the bg/ SVG image at full opacity (1.0)
+    const activeBg = isDesktop ? (bgWebImg || bgMobileImg) : (bgMobileImg || bgWebImg);
+    if (activeBg) {
       ctx.save();
-      ctx.globalAlpha = 0.24;
-      ctx.translate(44, 210);
-      ctx.rotate(-0.08);
-      ctx.fillStyle = "#FFFFFF";
-      ctx.strokeStyle = CONFIG.COLORS.burntToast;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.roundRect(0, 0, 128, 38, 12);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = CONFIG.COLORS.burntToast;
-      ctx.font = "700 13px 'Hanken Grotesk', sans-serif";
-      ctx.fillText("send logo pls", 16, 24);
+      ctx.globalAlpha = 1;
+      if (activeBg === bgMobileImg) {
+        // 1080x1920 matches 360x640 (9:16) 1:1
+        ctx.drawImage(activeBg, 0, 0, W, H);
+      } else {
+        // 1920x1080 web SVG: fill top/bottom from the SVG's own dot pattern area, then draw centered brand block
+        const dh = W; // 1080x1080 square crop scaled to 360x360
+        const dy = (H - dh) * 0.5;
+        ctx.drawImage(activeBg, 0, 0, 420, 420, 0, 0, W, dy + 2);
+        ctx.drawImage(activeBg, 0, 660, 420, 420, 0, dy + dh - 2, W, H - (dy + dh) + 2);
+        ctx.drawImage(activeBg, 420, 0, 1080, 1080, 0, dy, W, dh);
+      }
       ctx.restore();
     }
 
-    if (gState.clutterCleared < 2) {
-      ctx.save();
-      ctx.globalAlpha = 0.22;
-      ctx.translate(184, 275);
-      ctx.rotate(0.07);
-      ctx.fillStyle = "#FFFFFF";
-      ctx.strokeStyle = CONFIG.COLORS.burntToast;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.roundRect(0, 0, 146, 48, 8);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = CONFIG.COLORS.jamRed;
-      ctx.fillRect(10, 11, 22, 26);
-      ctx.fillStyle = CONFIG.COLORS.burntToast;
-      ctx.font = "700 11px 'Hanken Grotesk', sans-serif";
-      ctx.fillText("final_v7_FINAL.pptx", 38, 28);
-      ctx.restore();
-    }
-
-    if (gState.clutterCleared < 3) {
-      ctx.save();
-      ctx.globalAlpha = 0.26;
-      ctx.translate(72, 345);
-      ctx.rotate(-0.11);
-      ctx.fillStyle = "#FFE08A";
-      ctx.strokeStyle = CONFIG.COLORS.burntToast;
-      ctx.lineWidth = 1.5;
-      ctx.fillRect(0, 0, 76, 72);
-      ctx.strokeRect(0, 0, 76, 72);
-      ctx.fillStyle = CONFIG.COLORS.burntToast;
-      ctx.font = "800 16px 'Hanken Grotesk', sans-serif";
-      ctx.fillText("vibe??", 14, 41);
-      ctx.restore();
-    }
-
-    // Jam splats fading on background
+    // Transient jam splats when monsters are hit
     for (const sp of gState.splats) {
       ctx.save();
-      ctx.globalAlpha = 0.35 * (sp.life / sp.maxLife);
+      ctx.globalAlpha = 0.45 * (sp.life / sp.maxLife);
       ctx.fillStyle = CONFIG.COLORS.jamRed;
       for (let i = 0; i < 6; i++) {
         const a = (i * Math.PI) / 3;
@@ -1022,45 +1037,6 @@
         ctx.arc(sp.x + Math.cos(a) * 14, sp.y + Math.sin(a) * 14, 12, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.restore();
-    }
-
-    // Clean shelf cards unfolding from beaten monsters
-    for (const c of gState.shelfCards) {
-      const ease = 1 - Math.pow(1 - c.t, 3);
-      const x = c.startX + (c.targetX - c.startX) * ease;
-      const y = c.startY + (c.targetY - c.startY) * ease - Math.sin(ease * Math.PI) * 45;
-      const w = 68;
-      const h = 44;
-
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.fillStyle = "#FFFFFF";
-      ctx.strokeStyle = CONFIG.COLORS.burntToast;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(-w / 2, -h / 2, w, h, 8);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = CONFIG.COLORS.jamRed;
-      ctx.fillRect(-w / 2 + 6, -h / 2 + 6, w - 12, 5);
-
-      ctx.fillStyle = CONFIG.COLORS.burntToast;
-      ctx.font = "800 12px 'Hanken Grotesk', sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(c.topic, 0, 5);
-      ctx.restore();
-    }
-
-    if (gState.clutterCleared >= 3) {
-      ctx.save();
-      ctx.globalAlpha = 0.88;
-      ctx.fillStyle = CONFIG.COLORS.burntToast;
-      ctx.font = "800 30px 'Sofia Sans Extra Condensed', sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(CONFIG.COPY.cleanEndLine, 180, 225);
       ctx.restore();
     }
   }
@@ -1308,6 +1284,153 @@
     ctx.restore();
   }
 
+  function drawTradeTransition() {
+    const t = gState.phaseTime;
+    const cx = 180;
+    const cy = 285;
+    const flash = 0.5 + 0.5 * Math.sin(t * 14);
+    const rock = Math.sin(t * 8.5) * 0.14;
+    const pulse = 1 + 0.06 * Math.sin(t * 9);
+
+    // Dim backdrop subtly so glowing Jammie gun stands out while monsters peek in
+    ctx.save();
+    ctx.fillStyle = "rgba(255, 244, 226, 0.72)";
+    ctx.fillRect(0, 0, CONFIG.GAME.width, CONFIG.GAME.height);
+    ctx.restore();
+
+    // Spotlight radial glow
+    ctx.save();
+    const glow = ctx.createRadialGradient(cx + 38, cy, 12, cx + 38, cy, 155);
+    glow.addColorStop(0, `rgba(242, 140, 27, ${0.35 + flash * 0.25})`);
+    glow.addColorStop(0.55, `rgba(215, 25, 47, ${0.18 + flash * 0.14})`);
+    glow.addColorStop(1, "rgba(255, 244, 226, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx + 38, cy, 155, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Rotating starburst rays behind the glowing jam gun
+    ctx.save();
+    ctx.translate(cx + 44, cy);
+    ctx.rotate(t * 1.1);
+    ctx.fillStyle = `rgba(242, 140, 27, ${0.16 + flash * 0.14})`;
+    for (let i = 0; i < 8; i++) {
+      ctx.rotate(Math.PI / 4);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-14, -108);
+      ctx.lineTo(14, -108);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Trade card banner
+    ctx.save();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.strokeStyle = CONFIG.COLORS.burntToast;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(24, 178, 312, 212, 24);
+    ctx.fill();
+    ctx.stroke();
+
+    // Headline: "trade 1 coin for the jam gun"
+    ctx.fillStyle = CONFIG.COLORS.jamRed;
+    ctx.font = "900 28px 'Sofia Sans Extra Condensed', sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(CONFIG.COPY.tradeTitle, cx, 214);
+
+    // Left side: 1 jammie coin
+    const coinX = 92;
+    const coinY = 286;
+    const coinScale = 1 + 0.06 * Math.sin(t * 10);
+    ctx.save();
+    ctx.translate(coinX, coinY);
+    ctx.scale(coinScale, coinScale);
+    ctx.fillStyle = "#B85F08";
+    ctx.strokeStyle = CONFIG.COLORS.burntToast;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = CONFIG.COLORS.marmalade;
+    ctx.beginPath();
+    ctx.arc(0, 0, 20, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = CONFIG.COLORS.cream;
+    ctx.font = "900 26px 'Sofia Sans Extra Condensed', sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("J", 0, 2);
+    ctx.restore();
+
+    // Animated trade arrow (1 coin -> jam gun)
+    const arrowOffset = Math.sin(t * 10) * 4;
+    ctx.fillStyle = CONFIG.COLORS.burntToast;
+    ctx.font = "900 28px 'Sofia Sans Extra Condensed', sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("→", 148 + arrowOffset, coinY);
+
+    // Right side: rocking, flashing, glowing Jam Gun
+    ctx.save();
+    ctx.translate(232, 294);
+    ctx.rotate(rock);
+    ctx.scale(2.2 * pulse, 2.2 * pulse);
+
+    // Outer glow aura
+    ctx.shadowColor = flash > 0.5 ? CONFIG.COLORS.marmalade : CONFIG.COLORS.jamRed;
+    ctx.shadowBlur = 18 + flash * 14;
+
+    // Gun body
+    ctx.fillStyle = flash > 0.68 ? "#FF3D52" : CONFIG.COLORS.jamRed;
+    ctx.strokeStyle = CONFIG.COLORS.burntToast;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-18, -8, 34, 15, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Handle
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = CONFIG.COLORS.burntToast;
+    ctx.beginPath();
+    ctx.roundRect(-13, 6, 8, 12, 3);
+    ctx.fill();
+
+    // Glass jam jar tank
+    ctx.fillStyle = "#FFFFFF";
+    ctx.beginPath();
+    ctx.roundRect(-8, -20, 14, 13, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = CONFIG.COLORS.jamRed;
+    ctx.fillRect(-6, -15, 10, 7);
+    ctx.fillStyle = CONFIG.COLORS.marmalade;
+    ctx.fillRect(-9, -23, 16, 4);
+    ctx.strokeRect(-9, -23, 16, 4);
+
+    // Flashing highlight glint across gun
+    if (flash > 0.45) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${(flash - 0.45) * 0.9})`;
+      ctx.beginPath();
+      ctx.roundRect(-14, -5, 24, 4, 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Subtitle explaining why it's a smart trade
+    ctx.fillStyle = CONFIG.COLORS.burntToast;
+    ctx.font = "700 13px 'Hanken Grotesk', sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(CONFIG.COPY.tradeSub, cx, 368);
+    ctx.restore();
+  }
+
   function drawCrumplers() {
     for (const m of gState.crumplers) {
       if (!m.alive || !m.active) continue;
@@ -1406,6 +1529,10 @@
     drawBackground();
     if (gState.phase === "round1") drawBlueBalls();
     if (gState.phase === "coin") drawCoinTransition();
+    if (gState.phase === "trade") {
+      drawCrumplers();
+      drawTradeTransition();
+    }
     if (gState.phase === "round2") drawCrumplers();
     drawPlayerAndAim();
     drawShotsAndParticles();
@@ -1426,7 +1553,11 @@
 
     btnWaitlist.href = getWaitlistUrl();
     shareStatus.textContent = "";
+    askAnswer.hidden = true;
+    askAnswer.textContent = "";
+    askInput.value = "";
     renderFixesList();
+    renderAskChips();
     showScreen(screenShare);
     renderShareCardCanvas();
     if (document.fonts && document.fonts.ready) {
@@ -1442,6 +1573,95 @@
       fixesList.appendChild(li);
     });
   }
+
+  function renderAskChips() {
+    askChips.innerHTML = "";
+    const first = (gState.slayedOrder[0] || "brief").toLowerCase();
+    const second = (gState.slayedOrder[1] || "voice").toLowerCase();
+    const suggestions = [
+      `how does jammie fix ${first}?`,
+      `what should i fix first?`,
+      `how does ${second} work with jammie?`
+    ];
+    suggestions.forEach((q) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ask-chip";
+      btn.textContent = q;
+      btn.addEventListener("click", () => {
+        askInput.value = q;
+        submitAiQuestion(q);
+      });
+      askChips.appendChild(btn);
+    });
+  }
+
+  function buildLocalFallbackAnswer(questionText) {
+    const q = questionText.toLowerCase();
+    const brand = (brandNameInput.value || "").trim();
+    const prefix = brand ? `for ${brand}, ` : "";
+    const matched = gState.slayedOrder.find((t) => q.includes(t.toLowerCase()));
+    if (matched) {
+      return `${prefix}${CONFIG.FIX_LINES[matched]} since you already nailed ${qState.sorted[0].toLowerCase()}, jammie builds directly on that.`;
+    }
+    const first = gState.slayedOrder[0] || "Brief";
+    return `${prefix}start with ${first.toLowerCase()}: ${CONFIG.FIX_LINES[first]} join the waitlist to connect your brand once and keep all 3 sorted.`;
+  }
+
+  async function submitAiQuestion(rawQuestion) {
+    const questionText = (rawQuestion || "").trim();
+    if (!questionText) return;
+    sound.unlock();
+    btnAsk.disabled = true;
+    askAnswer.hidden = false;
+    askAnswer.textContent = "thinking...";
+
+    const payload = {
+      mode: "ask",
+      question: questionText,
+      brandName: (brandNameInput.value || "").trim(),
+      slayed: gState.slayedOrder,
+      sorted: qState.sorted
+    };
+
+    let liveUsed = false;
+    if (CONFIG.AI_ENDPOINT) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      try {
+        const resp = await fetch(CONFIG.AI_ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: controller.signal
+        });
+        clearTimeout(timer);
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data && typeof data.answer === "string" && data.answer.trim()) {
+            askAnswer.textContent = data.answer.trim();
+            askBadge.textContent = "ai · live";
+            liveUsed = true;
+          }
+        }
+      } catch (_) {
+        clearTimeout(timer);
+      }
+    }
+
+    if (!liveUsed) {
+      askAnswer.textContent = buildLocalFallbackAnswer(questionText);
+      askBadge.textContent = "ai · demo";
+    }
+
+    btnAsk.disabled = false;
+    track("ai question asked", { live: liveUsed });
+  }
+
+  askForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitAiQuestion(askInput.value);
+  });
 
   function wrapCanvasText(c, text, x, y, maxW, lineH) {
     const words = text.split(" ");
@@ -1712,6 +1932,9 @@
     qState.pickOptions = [];
     cachedCardBlob = null;
     brandNameInput.value = "";
+    askInput.value = "";
+    askAnswer.hidden = true;
+    askBadge.textContent = "ai";
     showScreen(screenQuestions);
     loadNextQuestion();
   }

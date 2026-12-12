@@ -7,6 +7,12 @@ const CONFIG = {
   // Set to the live hosted URL; falls back to the current game URL when blank.
   GAME_URL: "",
   MASCOT_SPRITE_URL: "https://design.jammie.ai/assets/mascot/svg/sprite.svg",
+  BG_IMAGES: {
+    web: "bg/jammie_ai_web_background.svg",
+    mobile: "bg/jammie_ai_android_background.svg"
+  },
+  // Serverless AI Q&A endpoint (see api/qa.js). Leave blank to use local topic-aware fallback only.
+  AI_ENDPOINT: "/api/qa",
 
   COPY: {
     introNormal: "your brand has unsorted stuff. let’s shoot it.",
@@ -17,6 +23,8 @@ const CONFIG = {
     promptNailed: "which have you nailed?",
     round1Title: "round 1: clear what’s sorted",
     coinText: "you got one single jammie coin",
+    tradeTitle: "trade 1 coin for the jam gun",
+    tradeSub: "solves every brand monster in one splat",
     round2Title: "your unsorted problems",
     shopLabel: "jam gun",
     shopCost: "1 coin",
