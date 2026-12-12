@@ -1,0 +1,7 @@
+.env
+.env.local
+.env.*.local
+dev_server.py
+.auxforge
+.DS_Store
+__pycache__
