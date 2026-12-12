@@ -83,7 +83,7 @@ Analytics events (`started`, `finished`, `share tapped`, `arrived from a share`,
    ```sh
    python3 dev_server.py
    ```
-3. Open [http://localhost:8765](http://localhost:8765).
+3. Open (https://amitk.tech)
 
 ---
 
